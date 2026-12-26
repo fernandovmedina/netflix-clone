@@ -1,4 +1,3 @@
-import { HomeGuard } from "@/components/HomeGuard";
 import { pageMetadata } from "@/utils/metadata";
 
 export const metadata = {
@@ -11,5 +10,5 @@ export default function HomeLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <HomeGuard>{children}</HomeGuard>;
+  return children;
 }

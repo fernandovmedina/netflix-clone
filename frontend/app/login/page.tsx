@@ -2,7 +2,6 @@
 
 import AlertMessage from "@/components/AlertMessage";
 import { useAuth } from "@/components/AuthProvider";
-import { API_URL } from "@/utils/api/client";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -22,14 +21,14 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
 
   const router = useRouter();
-  const { user, loading, login } = useAuth();
+  const { user, login } = useAuth();
 
   useEffect(() => {
-    if (!loading && user) {
+    if (user) {
       const next = new URLSearchParams(window.location.search).get("next");
       router.replace(next?.startsWith("/") ? next : "/home/browse");
     }
-  }, [loading, router, user]);
+  }, [router, user]);
 
   const handleSignIn = async (type: string) => {
     if (!verifySignIn(type)) return;
@@ -127,9 +126,9 @@ export default function Login() {
             ) : (
               <button disabled={submitting} onClick={() => handleSignIn("password")} className="bg-red-600 my-4 py-2 font-bold rounded hover:bg-red-700 hover:cursor-pointer disabled:cursor-wait disabled:opacity-60">{submitting ? "Signing In…" : "Sign In"}</button>
             )}
-            <a href={`${API_URL}/api/v1/auth/google`} className="mb-4 rounded border border-gray-500 py-2 text-center font-semibold hover:bg-white/10">
+            <button type="button" className="mb-4 rounded border border-gray-500 py-2 text-center font-semibold hover:bg-white/10">
               Continue with Google
-            </a>
+            </button>
             <p className="text-center text-gray-400">OR</p>
             {signInCode ? (
               <button onClick={() => setSignInCode(false)} className="bg-gray-600/50 py-2 my-4 rounded hover:cursor-pointer hover:bg-gray-600/30">Use password</button>

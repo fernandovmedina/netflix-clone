@@ -1,6 +1,6 @@
 "use client";
 
-import { API_URL, ApiError, authApi, userApi, type ProgressKind } from "@/utils/api/client";
+import { userApi, type ProgressKind } from "@/utils/api/client";
 import Hls from "hls.js";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type Quality = { index: number; label: string };
 
 type VideoPlayerProps = {
-  assetId: string;
+  /** HLS manifest URL. */
+  src?: string;
   title?: string;
   progressKind?: ProgressKind;
   progressId?: number;
@@ -21,7 +22,7 @@ function timeLabel(value: number): string {
   return `${minutes}:${seconds}`;
 }
 
-export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoPlayerProps) {
+export function VideoPlayer({ src, title, progressKind, progressId }: VideoPlayerProps) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -40,9 +41,7 @@ export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoP
   const persistProgress = useCallback(() => {
     const video = videoRef.current;
     if (!video || !progressKind || !progressId || video.currentTime < 1) return;
-    userApi.updateProgress(progressKind, progressId, video.currentTime).catch((reason: unknown) => {
-      if (reason instanceof ApiError && reason.status === 404) return;
-    });
+    userApi.updateProgress(progressKind, progressId, video.currentTime).catch(() => undefined);
   }, [progressId, progressKind]);
 
   useEffect(() => {
@@ -50,22 +49,23 @@ export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoP
     if (!video) return;
     let active = true;
     let resumeAt = 0;
-    const source = `${API_URL}/api/v1/stream/${assetId}/master.m3u8`;
+    if (!src) {
+      setError("No video source is connected yet.");
+      setLoading(false);
+      return;
+    }
 
     const loadSource = async () => {
       if (progressKind && progressId) {
         try {
           const progress = await userApi.progress(progressKind, progressId);
           resumeAt = progress.current_time_seconds ?? 0;
-        } catch (reason) {
-          if (!(reason instanceof ApiError) || reason.status !== 404) {
-            // Progress is optional; playback remains available when user APIs lag.
-          }
+        } catch {
+          // Progress is optional; playback works without it.
         }
       }
       if (!active) return;
 
-      video.crossOrigin = "use-credentials";
       // Media Source Extensions first: Chrome reports canPlayType("application/
       // vnd.apple.mpegurl") as "maybe" but then stalls on the manifest forever,
       // so the native element is only a fallback for engines without MSE (iOS
@@ -76,7 +76,7 @@ export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoP
           setLoading(false);
           return;
         }
-        video.src = source;
+        video.src = src;
         video.addEventListener("loadedmetadata", () => {
           if (resumeAt > 0 && resumeAt < video.duration * 0.95) video.currentTime = resumeAt;
           setLoading(false);
@@ -92,14 +92,11 @@ export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoP
       const hls = new Hls({
         startLevel: -1,
         capLevelToPlayerSize: true,
-        xhrSetup: (xhr) => {
-          xhr.withCredentials = true;
-        },
       });
       hlsRef.current = hls;
       // Register before attachMedia: hls.js can emit MEDIA_ATTACHED synchronously,
       // and a listener added afterwards misses it, leaving the source never loaded.
-      hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(source));
+      hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(src));
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setQualities(hls.levels.map((level, index) => ({
@@ -128,7 +125,7 @@ export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoP
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR && recoveryAttempts.current.network < 2) {
           recoveryAttempts.current.network += 1;
-          authApi.refresh().catch(() => undefined).finally(() => hls.startLoad());
+          hls.startLoad();
           return;
         }
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recoveryAttempts.current.media < 2) {
@@ -149,7 +146,7 @@ export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoP
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
-  }, [assetId, progressId, progressKind]);
+  }, [src, progressId, progressKind]);
 
   useEffect(() => {
     const timer = window.setInterval(persistProgress, 10_000);
@@ -163,13 +160,6 @@ export function VideoPlayer({ assetId, title, progressKind, progressId }: VideoP
       persistProgress();
     };
   }, [persistProgress]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      authApi.refresh().catch(() => undefined);
-    }, 10 * 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;

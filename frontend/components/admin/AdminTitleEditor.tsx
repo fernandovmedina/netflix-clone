@@ -1,7 +1,7 @@
 "use client";
 
 import { UploadPanel } from "@/components/admin/UploadPanel";
-import { adminApi, apiRequest, artworkUrl, catalogApi, type AdminTitleInput, type MetadataReference, type Season, type TitleDetail } from "@/utils/api/client";
+import { adminApi, artworkUrl, catalogApi, type AdminTitleInput, type MetadataReference, type Season, type TitleDetail } from "@/utils/api/client";
 import { Trash2 } from "@deemlol/next-icons";
 import Image from "next/image";
 import Link from "next/link";
@@ -26,7 +26,7 @@ function formFromDetail(value: TitleDetail): AdminTitleInput {
   };
 }
 
-function detailHasReadyAsset(kind: EditorKind, value?: TitleDetail): boolean {
+function detailHasReadyAsset(kind: EditorKind, value: TitleDetail | null): boolean {
   if (!value) return false;
   return kind === "movies"
     ? value.asset_status === "ready"
@@ -50,7 +50,6 @@ export function AdminTitleEditor({ kind, titleId, initialDetail }: AdminTitleEdi
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
-  const [assetReady, setAssetReady] = useState(() => detailHasReadyAsset(kind, initialDetail));
   const [genres, setGenres] = useState<MetadataReference[]>([]);
   const [actors, setActors] = useState<MetadataReference[]>([]);
   const [metadataLoading, setMetadataLoading] = useState(true);
@@ -91,13 +90,12 @@ export function AdminTitleEditor({ kind, titleId, initialDetail }: AdminTitleEdi
     setLoading(true);
     setError("");
     try {
-      const value = await apiRequest<TitleDetail>(`/api/v1/${kind}/${titleId}`);
+      const value = await adminApi.title(kind, titleId);
       setDetail(value);
       setResolvedTitleId(value.title_id ?? value.id);
       if (kind === "series" && value.series_id) setEntityId(value.series_id);
       if (kind === "movies" && value.movie_id) setEntityId(value.movie_id);
       setForm(formFromDetail(value));
-      setAssetReady(detailHasReadyAsset(kind, value));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to load this title.");
     } finally {
@@ -159,6 +157,8 @@ export function AdminTitleEditor({ kind, titleId, initialDetail }: AdminTitleEdi
     }
   };
 
+  const assetReady = detailHasReadyAsset(kind, detail);
+
   if (loading) return <p className="animate-pulse text-zinc-300">Loading title…</p>;
 
   return (
@@ -184,11 +184,11 @@ export function AdminTitleEditor({ kind, titleId, initialDetail }: AdminTitleEdi
       </form>
 
       {resolvedTitleId && <div className="mt-7 grid gap-5">
-        <UploadPanel endpoint={`/api/v1/admin/titles/${resolvedTitleId}/thumbnail`} label="Poster artwork" accept="image/jpeg,image/png,image/webp" pollAsset={false} onUploaded={load} />
-        {kind === "movies" && entityId && <UploadPanel endpoint={`/api/v1/admin/movies/${entityId}/video`} label="Movie video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv" initialAssetId={detail?.asset_id} onReady={() => setAssetReady(true)} />}
+        <UploadPanel target={{ owner: "title", id: resolvedTitleId, media: "thumbnail" }} label="Poster artwork" accept="image/jpeg,image/png,image/webp" onUploaded={load} />
+        {kind === "movies" && entityId && <UploadPanel target={{ owner: "movie", id: entityId, media: "video" }} label="Movie video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv" onUploaded={load} />}
       </div>}
 
-      {kind === "series" && entityId && resolvedTitleId && <SeriesManager seriesId={entityId} seasons={detail?.seasons ?? []} onReload={load} onAssetReady={() => setAssetReady(true)} />}
+      {kind === "series" && entityId && resolvedTitleId && <SeriesManager seriesId={entityId} seasons={detail?.seasons ?? []} onReload={load} />}
     </div>
   );
 }
@@ -202,7 +202,7 @@ function MetadataChoices({ legend, options, selected, loading, onToggle }: { leg
   </fieldset>;
 }
 
-function SeriesManager({ seriesId, seasons, onReload, onAssetReady }: { seriesId: number; seasons: Season[]; onReload: () => Promise<void>; onAssetReady: () => void }) {
+function SeriesManager({ seriesId, seasons, onReload }: { seriesId: number; seasons: Season[]; onReload: () => Promise<void> }) {
   const [seasonNumber, setSeasonNumber] = useState(seasons.length + 1);
   const [episodeTitles, setEpisodeTitles] = useState<Record<number, string>>({});
   const [error, setError] = useState("");
@@ -262,8 +262,8 @@ function SeriesManager({ seriesId, seasons, onReload, onAssetReady }: { seriesId
                 {episodeId && <button type="button" onClick={() => setPendingDelete({ kind: "episode", id: episodeId, label: episode.title })} aria-label={`Delete episode ${episode.title}`} title={`Delete episode ${episode.title}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded border border-red-800 text-red-300 hover:border-red-500 hover:bg-red-950/60"><Trash2 size={18} /></button>}
               </div>
               {episodeId && <div className="mt-3 grid min-w-0 gap-3">
-                <UploadPanel endpoint={`/api/v1/admin/episodes/${episodeId}/thumbnail`} label="Episode thumbnail" accept="image/jpeg,image/png,image/webp" pollAsset={false} onUploaded={onReload} />
-                <UploadPanel endpoint={`/api/v1/admin/episodes/${episodeId}/video`} label="Episode video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv" initialAssetId={episode.asset_id} onReady={onAssetReady} />
+                <UploadPanel target={{ owner: "episode", id: episodeId, media: "thumbnail" }} label="Episode thumbnail" accept="image/jpeg,image/png,image/webp" onUploaded={onReload} />
+                <UploadPanel target={{ owner: "episode", id: episodeId, media: "video" }} label="Episode video" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv" onUploaded={onReload} />
               </div>}
             </div>;
           })}</div>

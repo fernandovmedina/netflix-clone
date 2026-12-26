@@ -26,7 +26,7 @@ function matchesMode(item: CatalogItem, mode: CatalogMode): boolean {
 
 async function loadRows(mode: CatalogMode): Promise<HomeRow[]> {
   if (mode === "favorites") {
-    const [favorites, catalog] = await Promise.all([userApi.favorites(), catalogApi.titles("?limit=100&offset=0")]);
+    const [favorites, catalog] = await Promise.all([userApi.favorites(), catalogApi.titles()]);
     const items = favorites.flatMap((favorite) => {
       const playable = catalog.find((item) => (item.title_id ?? item.id) === favorite.title_id);
       return playable ? [{ ...playable, ...favorite }] : [];
@@ -34,7 +34,7 @@ async function loadRows(mode: CatalogMode): Promise<HomeRow[]> {
     return [{ id: "favorites", title: "My List", items }];
   }
   if (mode === "new") {
-    const items = await catalogApi.titles("?limit=40&offset=0");
+    const items = await catalogApi.titles();
     return [{ id: "new-arrivals", title: "Popular new arrivals", items }];
   }
 

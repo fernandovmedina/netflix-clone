@@ -1,5 +1,15 @@
-export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+import {
+  placeholderActors,
+  placeholderGenres,
+  placeholderPlans,
+  placeholderProfiles,
+  placeholderTitles,
+  placeholderUser,
+} from "@/utils/placeholder-data";
+
+// No backend is connected: nothing in this file touches the network.
+// Reads return placeholder data and writes reject. To connect a backend,
+// reimplement the functions below; every screen goes through them.
 
 export type User = {
   id: string;
@@ -7,8 +17,6 @@ export type User = {
   email: string;
   role: "user" | "admin";
 };
-
-export type AuthResponse = { user: User };
 
 export type CatalogItem = {
   id: number;
@@ -77,15 +85,6 @@ export type ProgressKind = "movie" | "episode";
 export type WatchProgress = {
   current_time_seconds: number;
   updated_at?: string;
-};
-
-export type AdminAssetStatus = {
-  status: "pending" | "processing" | "ready" | "failed" | "superseded";
-  qualities: string[];
-  error: string | null;
-  duration?: number | null;
-  source_width?: number | null;
-  source_height?: number | null;
 };
 
 export type AdminTitleInput = {
@@ -157,137 +156,48 @@ export type CardPaymentInput = {
   card: { number: string; exp: string; cvv: string; name: string };
 };
 
-type ErrorBody = { error?: string; message?: string };
-type ApiOptions = RequestInit & { retryOnUnauthorized?: boolean };
-
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly body: ErrorBody | null,
   ) {
     super(message);
     this.name = "ApiError";
   }
 }
 
-let refreshRequest: Promise<User> | null = null;
-
-async function parseResponse<T>(response: Response): Promise<T> {
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+async function notConnected(): Promise<never> {
+  throw new ApiError("No backend is connected yet.", 501);
 }
 
-async function refreshSession(): Promise<User> {
-  if (!refreshRequest) {
-    refreshRequest = fetch(`${API_URL}/api/v1/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-      headers: { Accept: "application/json" },
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as ErrorBody | null;
-          throw new ApiError(
-            body?.error ?? body?.message ?? "Your session has expired.",
-            response.status,
-            body,
-          );
-        }
-        return (await parseResponse<AuthResponse>(response)).user;
-      })
-      .finally(() => {
-        refreshRequest = null;
-      });
-  }
-  return refreshRequest;
+const isMovie = (item: CatalogItem) => item.content_type === "Movie";
+
+async function findTitle(id: number): Promise<TitleDetail> {
+  const title = placeholderTitles.find((item) => titleId(item) === id);
+  if (!title) throw new ApiError("Title not found.", 404);
+  return title;
 }
 
-export async function apiRequest<T>(
-  path: string,
-  options: ApiOptions = {},
-): Promise<T> {
-  const { retryOnUnauthorized = true, headers, ...init } = options;
-  const requestHeaders = new Headers(headers);
-  requestHeaders.set("Accept", "application/json");
-  if (init.body && !(init.body instanceof FormData)) {
-    requestHeaders.set("Content-Type", "application/json");
-  }
-
-  const execute = () =>
-    fetch(`${API_URL}${path}`, {
-      ...init,
-      headers: requestHeaders,
-      credentials: "include",
-    });
-
-  let response = await execute();
-  if (response.status === 401 && retryOnUnauthorized) {
-    await refreshSession();
-    response = await execute();
-  }
-
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as ErrorBody | null;
-    throw new ApiError(
-      body?.error ?? body?.message ?? `Request failed (${response.status})`,
-      response.status,
-      body,
-    );
-  }
-  return parseResponse<T>(response);
-}
-
-const unwrapUser = (response: AuthResponse) => response.user;
+/* eslint-disable @typescript-eslint/no-unused-vars -- the parameters document what each call will need */
 
 export const authApi = {
-  login: (email: string, password: string) =>
-    apiRequest<AuthResponse>("/api/v1/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-      retryOnUnauthorized: false,
-    }).then(unwrapUser),
-  signup: (name: string, email: string, password: string) =>
-    apiRequest<AuthResponse>("/api/v1/auth/signup", {
-      method: "POST",
-      body: JSON.stringify({ name, email, password }),
-      retryOnUnauthorized: false,
-    }).then(unwrapUser),
-  me: () => apiRequest<User>("/api/v1/auth/me"),
-  refresh: refreshSession,
-  logout: () =>
-    apiRequest<void>("/api/v1/auth/logout", {
-      method: "POST",
-      retryOnUnauthorized: false,
-    }),
+  // Accepts anything: there are no accounts to check against.
+  login: async (email: string, password: string): Promise<User> => ({ ...placeholderUser, email }),
+  signup: async (name: string, email: string, password: string): Promise<User> => ({ ...placeholderUser, name, email }),
+  logout: async (): Promise<void> => undefined,
 };
 
-type ListResponse = CatalogItem[] | { items: CatalogItem[] } | { titles: CatalogItem[] };
-function unwrapList(response: ListResponse): CatalogItem[] {
-  if (Array.isArray(response)) return response;
-  return "items" in response ? response.items : response.titles;
-}
-
 export const catalogApi = {
-  home: () => apiRequest<HomeRow[]>("/api/v1/home"),
-  titles: (query = "") =>
-    apiRequest<ListResponse>(`/api/v1/titles${query}`).then(unwrapList),
-  search: (name: string, limit = 12) =>
-    apiRequest<ListResponse>(`/api/v1/titles?q=${encodeURIComponent(name)}&limit=${limit}&offset=0`).then(unwrapList),
-  genres: () => apiRequest<MetadataReference[]>("/api/v1/genres"),
-  actors: () => apiRequest<MetadataReference[]>("/api/v1/actors"),
-  detail: async (item: CatalogItem) => {
-    const type = item.content_type.toLowerCase();
-    const series = type.includes("series") || type.includes("show");
-    const resource = series ? "series" : "movies";
-    const resourceId = series ? item.title_id ?? item.id : item.movie_id ?? item.id;
-    try {
-      return await apiRequest<TitleDetail>(`/api/v1/${resource}/${resourceId}`);
-    } catch (reason) {
-      if (!(reason instanceof ApiError) || reason.status !== 404) throw reason;
-      return apiRequest<TitleDetail>(`/api/v1/titles/${item.title_id ?? item.id}`);
-    }
-  },
+  home: async (): Promise<HomeRow[]> => [
+    { id: "movies", title: "Movies", items: placeholderTitles.filter(isMovie) },
+    { id: "series", title: "Series", items: placeholderTitles.filter((item) => !isMovie(item)) },
+  ],
+  titles: async (): Promise<CatalogItem[]> => placeholderTitles,
+  search: async (name: string): Promise<CatalogItem[]> =>
+    placeholderTitles.filter((item) => item.title?.toLowerCase().includes(name.toLowerCase())),
+  genres: async (): Promise<MetadataReference[]> => placeholderGenres,
+  actors: async (): Promise<MetadataReference[]> => placeholderActors,
+  detail: async (item: CatalogItem): Promise<TitleDetail> => findTitle(titleId(item)),
 };
 
 export type FavoriteItem = {
@@ -307,95 +217,66 @@ export type ContinueItem = {
   duration_seconds: number;
 };
 
-type FavoritesResponse = FavoriteItem[] | { favorites: FavoriteItem[] };
-type ContinueResponse = ContinueItem[] | { items: ContinueItem[] };
-type ProfilesResponse = Profile[] | { profiles: Profile[] };
+// Kept in memory only, so both reset on reload.
+const favoriteIds = new Set<number>();
+const watchProgress = new Map<string, number>();
 
 export const userApi = {
-  favorites: () =>
-    apiRequest<FavoritesResponse>("/api/v1/favorites").then((response) =>
-      Array.isArray(response) ? response : response.favorites,
-    ),
-  addFavorite: (titleId: number) =>
-    apiRequest<void>("/api/v1/favorites", {
-      method: "POST",
-      body: JSON.stringify({ title_id: titleId }),
-    }),
-  removeFavorite: (titleId: number) =>
-    apiRequest<void>(`/api/v1/favorites/${titleId}`, { method: "DELETE" }),
-  continueWatching: () =>
-    apiRequest<ContinueResponse>("/api/v1/progress/continue").then((response) =>
-      Array.isArray(response) ? response : response.items,
-    ),
-  profiles: () =>
-    apiRequest<ProfilesResponse>("/api/v1/profiles").then((response) =>
-      Array.isArray(response) ? response : response.profiles,
-    ),
-  progress: (kind: ProgressKind, id: number) =>
-    apiRequest<WatchProgress>(`/api/v1/progress/${kind}/${id}`),
-  updateProgress: (kind: ProgressKind, id: number, currentTimeSeconds: number) =>
-    apiRequest<WatchProgress>(`/api/v1/progress/${kind}/${id}`, {
-      method: "PUT",
-      body: JSON.stringify({ current_time_seconds: Math.max(0, Math.floor(currentTimeSeconds)) }),
-    }),
+  favorites: async (): Promise<FavoriteItem[]> =>
+    placeholderTitles
+      .filter((item) => favoriteIds.has(titleId(item)))
+      .map((item) => ({
+        title_id: titleId(item),
+        title: item.title ?? "",
+        content_type: item.content_type,
+        thumbnail_url: item.thumbnail_url,
+      })),
+  addFavorite: async (id: number): Promise<void> => { favoriteIds.add(id); },
+  removeFavorite: async (id: number): Promise<void> => { favoriteIds.delete(id); },
+  continueWatching: async (): Promise<ContinueItem[]> => [],
+  profiles: async (): Promise<Profile[]> => placeholderProfiles,
+  progress: async (kind: ProgressKind, id: number): Promise<WatchProgress> => ({
+    current_time_seconds: watchProgress.get(`${kind}:${id}`) ?? 0,
+  }),
+  updateProgress: async (kind: ProgressKind, id: number, currentTimeSeconds: number): Promise<void> => {
+    watchProgress.set(`${kind}:${id}`, Math.max(0, Math.floor(currentTimeSeconds)));
+  },
 };
 
 export const paymentApi = {
-  plans: () => apiRequest<Plan[]>("/api/v1/plans"),
-  previewDiscount: (planId: number, code: string) =>
-    apiRequest<DiscountPreview>("/api/v1/discounts/validate", {
-      method: "POST",
-      body: JSON.stringify({ plan_id: planId, code }),
-    }),
-  payByCard: (input: CardPaymentInput) =>
-    apiRequest<Payment>("/api/v1/payments/card", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  createOxxo: (planId: number, code?: string) =>
-    apiRequest<Payment>("/api/v1/payments/oxxo", {
-      method: "POST",
-      body: JSON.stringify({ plan_id: planId, ...(code ? { code } : {}) }),
-    }),
-  simulateOxxo: (reference: string) =>
-    apiRequest<Payment>(`/api/v1/payments/oxxo/${encodeURIComponent(reference)}/simulate-payment`, {
-      method: "POST",
-    }),
-  payment: (id: string) => apiRequest<Payment>(`/api/v1/payments/${encodeURIComponent(id)}`),
+  plans: async (): Promise<Plan[]> => placeholderPlans,
+  previewDiscount: (planId: number, code: string): Promise<DiscountPreview> => notConnected(),
+  payByCard: (input: CardPaymentInput): Promise<Payment> => notConnected(),
+  createOxxo: (planId: number, code?: string): Promise<Payment> => notConnected(),
+  simulateOxxo: (reference: string): Promise<Payment> => notConnected(),
 };
+
+export type AdminTitleKind = "movies" | "series";
+export type UploadTarget = { owner: "title" | "movie" | "episode"; id: number; media: "thumbnail" | "video" };
 
 export const adminApi = {
-  titles: () => catalogApi.titles("?limit=100&offset=0"),
-  createTitle: (kind: "movies" | "series", input: AdminTitleInput) =>
-    apiRequest<CreatedTitle>(`/api/v1/admin/${kind}`, { method: "POST", body: JSON.stringify(input) }),
-  updateTitle: (kind: "movies" | "series", id: number, input: AdminTitleInput) =>
-    apiRequest<CreatedTitle>(`/api/v1/admin/${kind}/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
-  publish: (titleId: number, published: boolean) =>
-    apiRequest<{ published: boolean }>(`/api/v1/admin/titles/${titleId}/publish`, { method: "POST", body: JSON.stringify({ published }) }),
-  deleteTitle: (kind: "movies" | "series", entityId: number) =>
-    apiRequest<void>(`/api/v1/admin/${kind}/${entityId}`, { method: "DELETE" }),
-  deleteSeason: (seasonId: number) =>
-    apiRequest<void>(`/api/v1/admin/seasons/${seasonId}`, { method: "DELETE" }),
-  deleteEpisode: (episodeId: number) =>
-    apiRequest<void>(`/api/v1/admin/episodes/${episodeId}`, { method: "DELETE" }),
-  assetStatus: (assetId: string) =>
-    apiRequest<AdminAssetStatus>(`/api/v1/admin/assets/${assetId}`),
-  createSeason: (seriesId: number, seasonNumber: number) =>
-    apiRequest<{ id: number }>(`/api/v1/admin/series/${seriesId}/seasons`, {
-      method: "POST",
-      body: JSON.stringify({ season_number: seasonNumber, number_of_episodes: 0 }),
-    }),
-  createEpisode: (seasonId: number, episodeNumber: number, title: string) =>
-    apiRequest<{ id: number }>(`/api/v1/admin/seasons/${seasonId}/episodes`, {
-      method: "POST",
-      body: JSON.stringify({ episode_number: episodeNumber, title, description: "", duration: 0 }),
-    }),
+  titles: catalogApi.titles,
+  title: async (kind: AdminTitleKind, id: number): Promise<TitleDetail> => {
+    const title = await findTitle(id);
+    if (isMovie(title) !== (kind === "movies")) throw new ApiError("Title not found.", 404);
+    return title;
+  },
+  createTitle: (kind: AdminTitleKind, input: AdminTitleInput): Promise<CreatedTitle> => notConnected(),
+  updateTitle: (kind: AdminTitleKind, id: number, input: AdminTitleInput): Promise<CreatedTitle> => notConnected(),
+  publish: (id: number, published: boolean): Promise<void> => notConnected(),
+  deleteTitle: (kind: AdminTitleKind, entityId: number): Promise<void> => notConnected(),
+  deleteSeason: (seasonId: number): Promise<void> => notConnected(),
+  deleteEpisode: (episodeId: number): Promise<void> => notConnected(),
+  createSeason: (seriesId: number, seasonNumber: number): Promise<void> => notConnected(),
+  createEpisode: (seasonId: number, episodeNumber: number, title: string): Promise<void> => notConnected(),
+  upload: (target: UploadTarget, file: File): Promise<void> => notConnected(),
 };
 
+/* eslint-enable @typescript-eslint/no-unused-vars */
+
+/** Resolves a thumbnail path to a URL. Local artwork is already a valid one. */
 export function artworkUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) return path;
-  if (path.startsWith("/api/")) return `${API_URL}${path}`;
-  return path.startsWith("/") ? path : `${API_URL}/${path}`;
+  return path;
 }
 
 export function titleId(item: CatalogItem): number {

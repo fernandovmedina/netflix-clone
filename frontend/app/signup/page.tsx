@@ -3,7 +3,6 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { API_URL } from "@/utils/api/client";
 
 export default function SignUp() {
   const router = useRouter();
@@ -63,9 +62,9 @@ export default function SignUp() {
           >
             Next
           </button>
-          <a href={`${API_URL}/api/v1/auth/google`} className="mt-4 rounded border border-gray-500 px-5 py-4 text-lg font-bold hover:bg-gray-100">
+          <button type="button" className="mt-4 rounded border border-gray-500 px-5 py-4 text-lg font-bold hover:bg-gray-100">
             Continue with Google
-          </a>
+          </button>
         </div>
       </section>
       <footer className="bg-gray-100 px-5 py-10 text-gray-800 sm:px-10 lg:px-20">
