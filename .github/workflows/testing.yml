@@ -1,0 +1,84 @@
+name: Testing
+
+on:
+  push:
+    branches: [testing]
+
+# A newer push replaces the run for the older one.
+concurrency:
+  group: testing
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The pnpm version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Check types
+        run: pnpm exec next typegen && pnpm exec tsc --noEmit
+
+      # Does nothing until package.json has a "test" script.
+      - name: Run tests
+        run: pnpm run --if-present test
+
+      - name: Build
+        run: pnpm build
+
+  open-pr:
+    name: Open PR to main
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Open the PR if there isn't one
+        run: |
+          ahead=$(gh api "repos/$GH_REPO/compare/main...testing" --jq .ahead_by)
+          if [ "$ahead" -eq 0 ]; then
+            echo "testing has nothing new for main."
+            exit 0
+          fi
+
+          url=$(gh pr list --base main --head testing --state open --json url,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[0].url // empty')
+          if [ -n "$url" ]; then
+            echo "Already open, now with the latest push: $url"
+            exit 0
+          fi
+
+          gh pr create --base main --head testing \
+            --title "Merge testing into main" \
+            --body "Lint, type check, tests and build passed on \`testing\`. Review and merge when ready."
