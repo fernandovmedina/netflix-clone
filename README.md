@@ -1,5 +1,7 @@
 # Netflix Clone
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together.
+
 A Netflix clone. The repository currently contains only the Next.js frontend,
 which runs on its own with placeholder data. The backend is being rewritten.
 
